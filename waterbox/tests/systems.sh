@@ -864,18 +864,24 @@ sys_engine_leg() { # check machine rom settings players frames domain [src=id]..
 		--dump-domain "$domain" "$work/$check.native.ram" > /dev/null 2>&1
 	"$runner" --project "$pd/p.chimeraProject" "$package" --files "$pd" "${fw[@]}" \
 		--dump "$domain=$work/$check.engine.ram" --meta "$work/$check.meta" > "$work/$check.log" 2>&1
-	local got seen
+	# a state stored after frames run undrawn, as a Turbo seek runs them, is the
+	# same bytes as one stored after them drawn (Chimera's docs/gates.md)
+	"$runner" --project "$pd/p.chimeraProject" "$package" --files "$pd" "${fw[@]}" \
+		--check-turbo-states "$((frames / 2)),$frames" > "$work/$check.turbo.log" 2>&1
+	local turbo=$? got seen
 	got=$(sed -n 's/^frames=//p' "$work/$check.meta" 2> /dev/null)
 	if [ "${got:-0}" != "$frames" ]; then
 		report "$check" FAIL "the movie played ${got:-no} frames, not $frames: $(tail -1 "$work/$check.make.log") $(tail -1 "$work/$check.log")"
+	elif [ "$turbo" != 0 ]; then
+		report "$check" FAIL "turbo states: $( (grep -m1 '^turbo-states  *0x' "$work/$check.turbo.log" || tail -1 "$work/$check.turbo.log") | cut -c1-160)"
 	elif ! cmp -s "$work/$check.native.ram" "$work/$check.engine.ram"; then
 		report "$check" FAIL "the movie through Chimera ends on another $domain than the native run"
 	elif [ "$rom" = "${rom#$root/tests/roms/}" ]; then
-		report "$check" PASS "a $frames-frame movie ($players players) made into a project and replayed by another chimera-run ends on the native reference's $domain"
+		report "$check" PASS "a $frames-frame movie ($players players) made into a project and replayed by another chimera-run ends on the native reference's $domain; turbo states the same"
 	elif ! seen="$(python3 -I "$sys_py" check "$machine" "$players" "$work/$check.inputs" "$work/$check.engine.ram" 2>&1)"; then
 		report "$check" FAIL "through Chimera: $seen"
 	else
-		report "$check" PASS "a $frames-frame movie ($players players) made into a project and replayed by another chimera-run ends on the native reference's $domain; $seen"
+		report "$check" PASS "a $frames-frame movie ($players players) made into a project and replayed by another chimera-run ends on the native reference's $domain; turbo states the same; $seen"
 	fi
 }
 

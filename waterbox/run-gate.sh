@@ -1003,15 +1003,22 @@ PYMOV
 	"$runner" --project "$work/mv.chimeraProject" "$package" --files "$root/tests/roms" \
 		--dump "RAM=$work/mv.engine.ram" --dump "System Bus@0+800=$work/mv.engine.bus" \
 		--dump "CIRAM=$work/mv.engine.ciram" --dump "PPU Bus@2000+400=$work/mv.engine.ppu" --meta "$work/mv.meta" > "$work/mv.log" 2>&1
+	# a state stored after frames run undrawn, as a Turbo seek runs them, is the
+	# same bytes as one stored after them drawn (Chimera's docs/gates.md)
+	"$runner" --project "$work/mv.chimeraProject" "$package" --files "$root/tests/roms" \
+		--check-turbo-states 1500,3000 > "$work/mv.turbo.log" 2>&1
+	mvturbo=$?
 	mvframes=$(sed -n 's/^frames=//p' "$work/mv.meta" 2> /dev/null)
 	if [ "${mvframes:-0}" != 3000 ]; then
 		report "engine:movie" FAIL "the movie played ${mvframes:-no} frames, not 3000: $(tail -1 "$work/mv.log")"
+	elif [ "$mvturbo" != 0 ]; then
+		report "engine:movie" FAIL "turbo states: $( (grep -m1 '^turbo-states  *0x' "$work/mv.turbo.log" || tail -1 "$work/mv.turbo.log") | cut -c1-160)"
 	elif ! cmp -s "$work/mv.engine.ram" "$work/mv.engine.bus"; then
 		report "engine:movie" FAIL "Chimera's view of the system bus at \$0000-\$07FF is not the RAM domain"
 	elif ! cmp -s -n 1024 "$work/mv.engine.ciram" "$work/mv.engine.ppu" || [ ! -s "$work/mv.engine.ppu" ]; then
 		report "engine:movie" FAIL "Chimera's view of the PPU bus at \$2000-\$23FF is not the first KiB of CIRAM"
 	elif cmp -s "$work/mv.native.ram" "$work/mv.engine.ram"; then
-		report "engine:movie" PASS "Nova's 3000-frame schedule as a Chimera movie ends on the native reference's RAM, which the system bus shows too; the PPU bus shows CIRAM"
+		report "engine:movie" PASS "Nova's 3000-frame schedule as a Chimera movie ends on the native reference's RAM, which the system bus shows too; the PPU bus shows CIRAM; turbo states the same"
 	else
 		report "engine:movie" FAIL "the movie through Chimera ends on another RAM than the native run"
 	fi

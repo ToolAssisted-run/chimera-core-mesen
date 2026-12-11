@@ -2481,3 +2481,33 @@ with recording on, the frames read from each --meta:
 
 All 32 end on the same memory on Windows as on Linux. Sound was not
 compared, and the PC Engine CD's card was not run there.
+
+## 2026-12-11: a state stored during a Turbo seek is the one stored drawn
+
+Chimera's Turbo seek runs frames without drawing them
+(`SetRenderingEnabled(0)`) and stores states on the way. TAStudio's state
+history check compares those states, byte for byte, with states stored on
+the same frames played drawn. Chimera's turbo states check
+(`chimera-run --check-turbo-states`, Chimera PR 806) found them different
+on every machine, with the same game memory:
+
+- the picture handed to Chimera (`g_videoNes`, and the PC Engine's
+  buffer, which was allocated) held the last picture drawn;
+- the memory allocator's own records (`mal`), and on most machines the
+  pages it had mapped: Mesen's decoder allocates and frees memory as it
+  decodes a picture, so a frame not decoded (`SetDecodeEnabled(false)`,
+  patch 0001) left the allocator in another state;
+- the picture's size (`g_vwidth`, `g_vheight`), which only a drawn frame
+  set.
+
+Now the picture is in memory no savestate holds (`ECL_INVISIBLE`), one
+buffer of the PC Engine's size for every machine; Mesen decodes every
+frame, in Turbo too, and only the copy into the picture is skipped
+(patch 0001's switch is no longer used); the picture's size is set on
+every frame. Turbo saved little before and saves less now: on a loaded
+machine, Nova's 3000 frames took 8.9 s undrawn and 9.4 s drawn before,
+6.5 s and 6.8 s after.
+
+`run-gate.sh`'s `engine:movie` (Nova, frames 1500 and 3000) and every
+`engine:<machine>` check of `systems.sh` (halfway and the last frame) now
+run the check and fail when it fails.

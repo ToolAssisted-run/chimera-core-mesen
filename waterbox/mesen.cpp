@@ -406,18 +406,25 @@ static int64_t g_clockStartMs;
 static uint64_t g_clockFrames, g_clockNum, g_clockDen;
 
 /* the picture of the frame, BGRA; Mesen's decoder writes 0xAARRGGBB words,
- * which are BGRA bytes on a little-endian machine. The NES's fits the
- * array; a PC Engine picture mixing resolutions is drawn at four times its
- * size (1168 x 968), into a larger buffer made for it. */
+ * which are BGRA bytes on a little-endian machine. A picture is at most
+ * 640 x 480, but a PC Engine picture mixing resolutions is drawn at four
+ * times its size (1168 x 968), so the buffer holds that. The buffer is
+ * output only, so it is in memory no savestate holds: in a state it would
+ * hold the last picture drawn, which after a Turbo seek is an older
+ * frame's, and the state would not be the bytes of one stored on the same
+ * frame played drawn. The picture's size is read again on every frame
+ * until the next is drawn, so it stays in the state and every frame sets
+ * it, drawn or not. */
 #define VIDEO_MAX_W 640
 #define VIDEO_MAX_H 480
 #define PCE_VIDEO_MAX_W 1168
 #define PCE_VIDEO_MAX_H 968
-static uint32_t g_videoNes[VIDEO_MAX_W * VIDEO_MAX_H];
-static uint32_t *g_video = g_videoNes;
+ECL_INVISIBLE static uint32_t g_video[PCE_VIDEO_MAX_W * PCE_VIDEO_MAX_H];
 static int g_videoMaxW = VIDEO_MAX_W, g_videoMaxH = VIDEO_MAX_H;
 static int g_vwidth = 256, g_vheight = 240;
-/* Turbo is the frontend's policy for the moment, not part of the machine */
+/* Turbo is the frontend's policy for the moment, not part of the machine.
+ * Mesen decodes every frame in Turbo too (FrameAdvance), and only the copy
+ * into g_video is skipped. */
 ECL_INVISIBLE static int g_render = 1;
 
 /* the sound of the frame: 48000 Hz stereo */
@@ -935,9 +942,10 @@ public:
 		if (w > g_videoMaxW) w = g_videoMaxW;
 		if (h > g_videoMaxH) h = g_videoMaxH;
 		const uint32_t *src = (const uint32_t *)frame.FrameBuffer;
-		for (int y = 0; y < h; y++)
-			for (int x = 0; x < w; x++)
-				g_video[y * w + x] = src[y * frame.Width + x] | 0xFF000000u;
+		if (g_render)
+			for (int y = 0; y < h; y++)
+				for (int x = 0; x < w; x++)
+					g_video[y * w + x] = src[y * frame.Width + x] | 0xFF000000u;
 		g_vwidth = w;
 		g_vheight = h;
 	}
@@ -1745,7 +1753,6 @@ ECL_EXPORT int Init(void)
 	BaseControlManager::InputReadHook = on_input_read;
 
 	if (g_machine == M_PCE || g_machine == M_SGX || g_machine == M_PCECD) {
-		g_video = (uint32_t *)calloc((size_t)PCE_VIDEO_MAX_W * PCE_VIDEO_MAX_H, sizeof(uint32_t));
 		g_videoMaxW = PCE_VIDEO_MAX_W;
 		g_videoMaxH = PCE_VIDEO_MAX_H;
 	}
@@ -1961,7 +1968,6 @@ ECL_EXPORT void FrameAdvance(uint64_t packed)
 		} else if (reset)
 			g_emu->Reset();
 
-		g_emu->GetVideoDecoder()->SetDecodeEnabled(g_render != 0);
 		g_nsamples = 0;
 		uint32_t lagBefore = g_emu->GetLagCounter();
 		g_emu->RunSingleFrame();
@@ -2004,7 +2010,12 @@ ECL_EXPORT void FrameAdvance(uint64_t packed)
 		memcpy(g_diskWas, now, sizeof g_diskWas);
 	}
 
-	g_emu->GetVideoDecoder()->SetDecodeEnabled(g_render != 0);
+	/* Mesen decodes the picture of every frame, in Turbo too. Its decoder can
+	 * skip a frame (SetDecodeEnabled, patch 0001), but decoding allocates and
+	 * frees memory, so a frame not decoded leaves Mesen's memory allocator in
+	 * another state than a frame decoded, and a state stored during a Turbo
+	 * seek would not be the bytes of one stored on the same frame played
+	 * drawn (2026-12-11). Turbo skips only the copy into g_video. */
 	g_nsamples = 0;
 	uint32_t lagBefore = g_emu->GetLagCounter();
 	g_emu->RunSingleFrame();
